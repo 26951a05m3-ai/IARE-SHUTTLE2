@@ -1,23 +1,17 @@
 const $ = s => document.querySelector(s);
 let trips = [], selected = null;
 
-// Supabase backend: every call goes to a Postgres function via /rest/v1/rpc/<name>.
-const CFG = window.SHUTTLE_CONFIG || {};
-async function rpc(fn, args = {}) {
-  if (!CFG.supabaseUrl || !CFG.supabaseKey || CFG.supabaseUrl.includes("YOUR-PROJECT"))
-    throw new Error("Backend not configured: set supabaseUrl and supabaseKey in config.js");
-  let r;
-  try {
-    r = await fetch(`${CFG.supabaseUrl.replace(/\/$/, "")}/rest/v1/rpc/${fn}`, {
-      method: "POST",
-      headers: {"Content-Type": "application/json", "apikey": CFG.supabaseKey},
-      body: JSON.stringify(args)
-    });
-  } catch { throw new Error("Cannot reach the server. Check your internet connection."); }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(r.status === 400 && j.message ? j.message : "Something went wrong. Please try again.");
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || "Something went wrong");
   return j;
 }
+const post = (path, obj) => api(path, {
+  method: "POST",
+  headers: {"Content-Type": "application/x-www-form-urlencoded"},
+  body: new URLSearchParams(obj).toString()
+});
 const iso = d => new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"}).format(d);
 const fmt = t => { const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -33,7 +27,7 @@ function init() {
 
 async function loadTrips() {
   try {
-    const data = await rpc("get_trips", {p_date: $("#date").value});
+    const data = await api("/api/trips?date=" + $("#date").value);
     trips = data.trips;
     const cur = $("#timeSel").value;
     const times = [...new Set(trips.map(t => t.time))];
@@ -80,9 +74,9 @@ async function book() {
   const m = $("#msg"); m.className = "msg";
   if (!selected) { m.textContent = "Please select a trip first."; m.classList.add("err"); return; }
   try {
-    const r = await rpc("book_seat", {
-      p_date: $("#date").value, p_trip: selected.id, p_type: $("#type").value, p_name: $("#name").value,
-      p_id: $("#pid").value, p_board: $("#board").value, p_drop: $("#drop").value
+    const r = await post("/api/book", {
+      date: $("#date").value, trip: selected.id, type: $("#type").value, name: $("#name").value,
+      id: $("#pid").value, board: $("#board").value, drop: $("#drop").value
     });
     m.textContent = "Seat booked!"; m.classList.add("ok");
     $("#summaryBody").innerHTML = `<div class="ticket"><div class="big">${r.bookingId}</div>
@@ -98,7 +92,7 @@ async function book() {
 async function cancelBooking() {
   const m = $("#cMsg"); m.className = "msg";
   try {
-    const r = await rpc("cancel_booking", {p_booking_id: $("#cId").value, p_id: $("#cPid").value});
+    const r = await post("/api/cancel", {bookingId: $("#cId").value, id: $("#cPid").value});
     m.textContent = r.message; m.classList.add("ok"); loadTrips(); loadHistory();
   } catch (e) { m.textContent = e.message; m.classList.add("err"); }
 }
@@ -106,7 +100,7 @@ async function cancelBooking() {
 async function loadHistory() {
   const id = $("#hId").value.trim();
   try {
-    const h = await rpc("get_history", {p_id: id});
+    const h = await api("/api/history" + (id ? "?id=" + encodeURIComponent(id) : ""));
     $("#hTable").innerHTML = "<tr><th>When</th><th>Action</th>" + (h.mine ? "<th>Booking ID</th>" : "") +
       "<th>Passenger</th><th>Date</th><th>Shuttle</th><th>Time</th><th>From → To</th></tr>" +
       (h.events.map(e => `<tr><td>${e.time.replace("T", " ")}</td>
